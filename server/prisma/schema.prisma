@@ -1,0 +1,136 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  MASTER
+  CLIENT
+  ADMIN
+}
+
+enum BookingStatus {
+  PLANNED
+  CONFIRMED
+  DONE
+  CANCELLED
+  NO_SHOW
+}
+
+enum DepositStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  role      Role     @default(CLIENT)
+  createdAt DateTime @default(now())
+  
+  master    Master?
+  client    Client?
+}
+
+model Master {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio       String?
+  portfolio String[]
+  priceList Json?
+  socials   Json?
+  
+  bookings  Booking[]
+  seatRes   SeatReservation[]
+  services  Service[]
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phone     String?
+  social    String?
+  notes     String?  // аллергии, противопоказания
+  
+  bookings  Booking[]
+}
+
+model Workspace {
+  id     String @id @default(cuid())
+  name   String
+  seats  Seat[]
+}
+
+model Seat {
+  id          String   @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  
+  reservations SeatReservation[]
+  bookings     Booking[]
+}
+
+model Booking {
+  id         String   @id @default(cuid())
+  masterId   String
+  clientId   String
+  serviceId  String
+  seatId     String?
+  startAt    DateTime
+  endAt      DateTime
+  status     BookingStatus @default(PLANNED)
+  references String[] // референсы/эскизы
+  
+  master     Master   @relation(fields: [masterId], references: [id])
+  client     Client   @relation(fields: [clientId], references: [id])
+  seat       Seat?    @relation(fields: [seatId], references: [id])
+  service    Service  @relation(fields: [serviceId], references: [id])
+  deposit    Deposit?
+}
+
+model SeatReservation {
+  id        String   @id @default(cuid())
+  seatId    String
+  masterId  String
+  startAt   DateTime
+  endAt     DateTime
+  
+  seat      Seat     @relation(fields: [seatId], references: [id], onDelete: Cascade)
+  master    Master   @relation(fields: [masterId], references: [id], onDelete: Cascade)
+}
+
+model Service {
+  id       String  @id @default(cuid())
+  name     String
+  duration Int     // минуты
+  price    Decimal
+  masterId String
+  
+  master   Master  @relation(fields: [masterId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+}
+
+model Deposit {
+  id        String        @id @default(cuid())
+  bookingId String        @unique
+  booking   Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amount    Decimal
+  status    DepositStatus @default(PENDING)
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  payload   Json
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+}
