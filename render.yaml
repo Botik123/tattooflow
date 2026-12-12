@@ -1,0 +1,30 @@
+# Деплой TattooFlow одним сервисом на Render:
+# Express отдаёт и API (/api/*), и собранный React (client/dist).
+#
+# Blueprint создаёт web-сервис и PostgreSQL. Секреты JWT генерируются автоматически.
+services:
+  - type: web
+    name: tattooflow
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix client && npm run build --prefix client && npm ci --prefix server && npm run build --prefix server
+    # db push идемпотентен и создаёт таблицы при первом запуске
+    startCommand: npm run db:push --prefix server && npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tattooflow-db
+          property: connectionString
+
+databases:
+  - name: tattooflow-db
+    plan: free
+    databaseName: tattooflow
+    user: tattooflow

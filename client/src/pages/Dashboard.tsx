@@ -1,235 +1,671 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { api } from '../api/axios';
+import { getErrorMessage } from '../lib/apiError';
+import { BOOKING_STATUSES, getBookingStatus } from '../lib/bookingStatus';
+import { cx } from '../lib/cx';
+import {
+  cleanClientName,
+  formatDate,
+  formatMoney,
+  formatTime,
+  toDateInputValue,
+  toTimeInputValue,
+  todayISO,
+} from '../lib/format';
+import type { Booking, DepositStatus, Seat } from '../types';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Field, Input, Select } from '../components/ui/Field';
+import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Spinner } from '../components/ui/Spinner';
+import {
+  CalendarIcon,
+  CheckIcon,
+  ClockIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
+  WalletIcon,
+} from '../components/ui/icons';
+
+type Period = 'day' | 'week' | 'month';
+
+const PERIODS: Array<{ value: Period; label: string }> = [
+  { value: 'day', label: 'День' },
+  { value: 'week', label: 'Неделя' },
+  { value: 'month', label: 'Месяц' },
+];
+
+const emptyForm = {
+  clientName: '',
+  clientPhone: '',
+  serviceName: 'Тату-сеанс',
+  date: '',
+  time: '',
+  duration: 120,
+  price: 5000,
+  depositAmount: 1000,
+  seatId: '',
+};
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const addDays = (date: Date, days: number) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+
+const DEPOSIT_LABELS: Record<DepositStatus, string> = {
+  PENDING: 'Ожидает',
+  PAID: 'Оплачен',
+  REFUNDED: 'Возвращён',
+};
 
 export const Dashboard = () => {
-  const navigate = useNavigate();
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [seats, setSeats] = useState<Seat[]>([]);
   const [loading, setLoading] = useState(true);
+  const [period, setPeriod] = useState<Period>('week');
 
-  const [formData, setFormData] = useState({
-    clientName: '',
-    clientPhone: '',
-    serviceName: 'Тату-сеанс',
-    date: '',
-    time: '',
-    price: 5000,
-    depositAmount: 1000
-  });
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formData, setFormData] = useState({ ...emptyForm });
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleLogout = () => {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('userRole');
-    navigate('/auth');
-  };
+  const [notice, setNotice] = useState('');
+  const [pageError, setPageError] = useState('');
 
-  const fetchBookings = async () => {
+  // «Сегодня» фиксируем при монтировании, чтобы фильтр не прыгал между рендерами
+  const [today] = useState(() => new Date());
+
+  /** Загрузка записей для обновлений (без переключения скелетона). */
+  const refreshBookings = useCallback(async () => {
     try {
-      setLoading(true);
-      const response = await api.get('/bookings', {
-        headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` }
-      });
+      const response = await api.get<Booking[]>('/bookings');
       setBookings(response.data);
     } catch (error) {
-      console.error('Ошибка при загрузке записей', error);
-    } finally {
-      setLoading(false);
+      setPageError(getErrorMessage(error, 'Не удалось загрузить записи'));
     }
-  };
-
-  useEffect(() => {
-    fetchBookings();
   }, []);
 
-  const handleCreateBooking = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const startAt = new Date(`${formData.date}T${formData.time}:00`).toISOString();
-      const endAt = new Date(new Date(startAt).getTime() + 2 * 60 * 60 * 1000).toISOString();
+  useEffect(() => {
+    let cancelled = false;
 
-      await api.post('/bookings', {
+    const load = async () => {
+      try {
+        const response = await api.get<Booking[]>('/bookings');
+        if (!cancelled) setBookings(response.data);
+      } catch (error) {
+        if (!cancelled) setPageError(getErrorMessage(error, 'Не удалось загрузить записи'));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+
+    api
+      .get<Seat[]>('/workspaces/seats')
+      .then((res) => {
+        if (!cancelled) setSeats(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setSeats([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Автоскрытие уведомления об успехе
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  /** Фильтр расписания: день / неделя / месяц (ТЗ, F-01). */
+  const visibleBookings = useMemo(() => {
+    const dayStart = startOfDay(today);
+
+    let from: Date;
+    let to: Date;
+
+    if (period === 'day') {
+      from = dayStart;
+      to = addDays(dayStart, 1);
+    } else if (period === 'week') {
+      const weekday = (dayStart.getDay() + 6) % 7; // понедельник = 0
+      from = addDays(dayStart, -weekday);
+      to = addDays(from, 7);
+    } else {
+      from = new Date(today.getFullYear(), today.getMonth(), 1);
+      to = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    }
+
+    return bookings
+      .filter((booking) => {
+        const start = new Date(booking.startAt);
+        return start >= from && start < to;
+      })
+      .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
+  }, [bookings, period, today]);
+
+  const stats = useMemo(() => {
+    const pendingDeposits = visibleBookings.filter(
+      (booking) => booking.depositAmount > 0 && booking.depositStatus === 'PENDING',
+    ).length;
+
+    const revenue = visibleBookings
+      .filter((booking) => booking.status === 'DONE')
+      .reduce((sum, booking) => sum + booking.price, 0);
+
+    return { total: visibleBookings.length, pendingDeposits, revenue };
+  }, [visibleBookings]);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setFormData({ ...emptyForm, date: todayISO(), time: '12:00' });
+    setFormError('');
+    setIsModalOpen(true);
+  };
+
+  const openEdit = (booking: Booking) => {
+    const start = new Date(booking.startAt);
+    const duration = Math.max(
+      15,
+      Math.round((new Date(booking.endAt).getTime() - start.getTime()) / 60000),
+    );
+
+    setEditingId(booking.id);
+    setFormData({
+      clientName: cleanClientName(booking.clientName),
+      clientPhone: booking.clientPhone ?? '',
+      serviceName: booking.serviceName,
+      date: toDateInputValue(start),
+      time: toTimeInputValue(start),
+      duration: duration || 120,
+      price: booking.price,
+      depositAmount: booking.depositAmount,
+      seatId: booking.seatId ?? '',
+    });
+    setFormError('');
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingId(null);
+    setFormError('');
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setFormError('');
+    setSaving(true);
+
+    try {
+      const start = new Date(`${formData.date}T${formData.time}:00`);
+      const end = new Date(start.getTime() + formData.duration * 60 * 1000);
+
+      const payload = {
         clientName: formData.clientName,
         clientPhone: formData.clientPhone,
         serviceName: formData.serviceName,
-        startAt,
-        endAt,
+        duration: Number(formData.duration),
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
         price: Number(formData.price),
-        depositAmount: Number(formData.depositAmount) 
-      }, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` }
-      });
+        depositAmount: Number(formData.depositAmount),
+        seatId: formData.seatId || undefined,
+      };
 
-      alert('Запись успешно создана!');
-      setIsModalOpen(false);
-      
-      setFormData({ 
-        clientName: '', 
-        clientPhone: '', 
-        serviceName: 'Тату-сеанс', 
-        date: '', 
-        time: '', 
-        price: 5000,
-        depositAmount: 1000
-      });
+      if (editingId) {
+        await api.patch(`/bookings/${editingId}`, payload);
+        setNotice('Запись обновлена');
+      } else {
+        await api.post('/bookings', payload);
+        setNotice('Запись создана');
+      }
 
-      fetchBookings();
-    } catch (error: any) {
-      console.error(error);
-      alert(error.response?.data?.error || 'Ошибка при создании записи');
+      closeModal();
+      await refreshBookings();
+    } catch (error) {
+      setFormError(getErrorMessage(error, 'Не удалось сохранить запись'));
+    } finally {
+      setSaving(false);
     }
   };
-    const handleMarkDepositPaid = async (bookingId: string) => {
+
+  const handleMarkDepositPaid = async (bookingId: string) => {
     try {
-      await api.patch(`/bookings/${bookingId}/deposit`, 
-        { status: 'PAID' },
-        { headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` } }
+      await api.patch(`/bookings/${bookingId}/deposit`, { status: 'PAID' });
+      setBookings((prev) =>
+        prev.map((booking) =>
+          booking.id === bookingId ? { ...booking, depositStatus: 'PAID' } : booking,
+        ),
       );
-      fetchBookings(); 
     } catch (error) {
-      console.error(error);
-      alert('Ошибка при обновлении депозита');
+      setPageError(getErrorMessage(error, 'Не удалось обновить депозит'));
+    }
+  };
+
+  const handleStatusChange = async (bookingId: string, status: string) => {
+    const previous = bookings;
+
+    setBookings((prev) =>
+      prev.map((booking) =>
+        booking.id === bookingId ? { ...booking, status: status as Booking['status'] } : booking,
+      ),
+    );
+
+    try {
+      await api.patch(`/bookings/${bookingId}/status`, { status });
+    } catch (error) {
+      setBookings(previous);
+      setPageError(getErrorMessage(error, 'Не удалось изменить статус'));
+    }
+  };
+
+  const handleCancel = async (bookingId: string) => {
+    if (!window.confirm('Отменить запись?')) return;
+
+    try {
+      await api.delete(`/bookings/${bookingId}`);
+      setBookings((prev) =>
+        prev.map((booking) =>
+          booking.id === bookingId ? { ...booking, status: 'CANCELLED' } : booking,
+        ),
+      );
+    } catch (error) {
+      setPageError(getErrorMessage(error, 'Не удалось отменить запись'));
     }
   };
 
   return (
-    <div className="min-h-screen bg-neutral-900 text-white flex">
-      <aside className="w-64 bg-neutral-800 border-r border-neutral-700 p-4 flex flex-col">
-        <h1 className="text-2xl font-bold text-blue-500 mb-8">TattooFlow</h1>
-        <nav className="flex-1 space-y-2">
-          <button className="w-full text-left px-4 py-2 bg-neutral-700 rounded-lg text-white font-medium">📅 Расписание</button>
-          <button className="w-full text-left px-4 py-2 hover:bg-neutral-700/50 rounded-lg text-neutral-400 transition-colors">👥 Клиенты</button>
-          <button className="w-full text-left px-4 py-2 hover:bg-neutral-700/50 rounded-lg text-neutral-400 transition-colors">💳 Депозиты</button>
-        </nav>
-        <button onClick={handleLogout} className="mt-auto w-full text-left px-4 py-2 text-red-400 hover:bg-red-500/10 rounded-lg transition-colors">🚪 Выйти</button>
-      </aside>
+    <div className="space-y-6">
+      <PageHeader
+        title="Расписание"
+        description="Записи, депозиты и загрузка на ближайший период."
+        actions={
+          <Button icon={<PlusIcon className="size-4" />} onClick={openCreate}>
+            Новая запись
+          </Button>
+        }
+      />
 
-      <main className="flex-1 p-8">
-        <header className="flex justify-between items-center mb-8">
-          <div>
-            <h2 className="text-3xl font-bold">Дашборд</h2>
-            <p className="text-neutral-400 mt-1">Добро пожаловать! Вот ваше расписание.</p>
-          </div>
-          <button onClick={() => setIsModalOpen(true)} className="bg-blue-600 hover:bg-blue-700 px-6 py-2.5 rounded-lg font-medium transition-colors">+ Создать запись</button>
-        </header>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="bg-neutral-800 p-6 rounded-xl border border-neutral-700">
-            <h3 className="text-neutral-400 text-sm font-medium mb-2">Всего записей</h3>
-            <p className="text-3xl font-bold">{bookings.length}</p>
-          </div>
-          <div className="bg-neutral-800 p-6 rounded-xl border border-neutral-700">
-            <h3 className="text-neutral-400 text-sm font-medium mb-2">Ожидают депозит</h3>
-            <p className="text-3xl font-bold text-yellow-500">{bookings.filter(b => b.depositStatus === 'PENDING').length}</p>
-          </div>
-          <div className="bg-neutral-800 p-6 rounded-xl border border-neutral-700">
-            <h3 className="text-neutral-400 text-sm font-medium mb-2">Свободные кресла</h3>
-            <p className="text-3xl font-bold text-green-500">2</p>
-          </div>
-        </div>
-
-        <div className="bg-neutral-800 rounded-xl border border-neutral-700 p-6">
-          <h3 className="text-lg font-bold mb-4">Ближайшие записи</h3>
-          
-          {loading ? (
-            <div className="text-neutral-500 text-center py-10">Загрузка...</div>
-          ) : bookings.length === 0 ? (
-            <div className="text-neutral-500 text-center py-10">Записей пока нет. Создайте первую!</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-neutral-700 text-neutral-400 text-sm">
-                    <th className="pb-3 px-2">Клиент</th>
-                    <th className="pb-3 px-2">Телефон</th>
-                    <th className="pb-3 px-2">Дата и время</th>
-                    <th className="pb-3 px-2">Услуга</th>
-                    <th className="pb-3 px-2">Статус</th>
-                    <th className="pb-3 px-2">Депозит</th> 
-                    {/* <--- Новая колонка */}
-                  </tr>
-                </thead>
-                <tbody>
-                  {bookings.map((booking) => (
-                    <tr key={booking.id} className="border-b border-neutral-700/50 hover:bg-neutral-700/20">
-                      <td className="py-3 px-2 font-medium">{booking.clientName}</td>
-                      <td className="py-3 px-2 text-neutral-400">{booking.clientPhone}</td>
-                      <td className="py-3 px-2 text-neutral-400">
-                        {new Date(booking.startAt).toLocaleDateString('ru-RU')} в {new Date(booking.startAt).toLocaleTimeString('ru-RU', {hour: '2-digit', minute:'2-digit'})}
-                      </td>
-                      <td className="py-3 px-2 text-neutral-400">{booking.serviceName}</td>
-                      <td className="py-3 px-2">
-                        <span className="px-2 py-1 bg-yellow-500/20 text-yellow-500 text-xs rounded-full">
-                          {booking.status === 'PLANNED' ? 'Запланирована' : booking.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-2 text-neutral-400">
-                        {booking.depositAmount > 0 ? (
-                          <div className="flex items-center gap-2">
-                            <span>{`${booking.depositAmount} ₽ (${booking.depositStatus === 'PENDING' ? 'Ожидает' : 'Оплачен'})`}</span>
-                            {booking.depositStatus === 'PENDING' && (
-                              <button
-                                onClick={() => handleMarkDepositPaid(booking.id)}
-                                className="text-xs px-2 py-1 bg-green-600 hover:bg-green-700 text-white rounded transition-colors"
-                              >
-                                Оплатить
-                              </button>
-                            )}
-                          </div>
-                        ) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </main>
-
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-          <div className="bg-neutral-800 p-6 rounded-xl w-full max-w-md border border-neutral-700">
-            <h3 className="text-xl font-bold mb-4">Новая запись</h3>
-            <form onSubmit={handleCreateBooking} className="space-y-4">
-              <div>
-                <label className="block text-sm mb-1 text-neutral-400">Имя клиента</label>
-                <input type="text" required value={formData.clientName} onChange={e => setFormData({...formData, clientName: e.target.value})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm mb-1 text-neutral-400">Телефон</label>
-                <input type="tel" required value={formData.clientPhone} onChange={e => setFormData({...formData, clientPhone: e.target.value})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm mb-1 text-neutral-400">Дата</label>
-                  <input type="date" required value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-                </div>
-                <div>
-                  <label className="block text-sm mb-1 text-neutral-400">Время</label>
-                  <input type="time" required value={formData.time} onChange={e => setFormData({...formData, time: e.target.value})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm mb-1 text-neutral-400">Стоимость (₽)</label>
-                  <input type="number" required value={formData.price} onChange={e => setFormData({...formData, price: Number(e.target.value)})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-                </div>
-                <div>
-                  <label className="block text-sm mb-1 text-neutral-400">Депозит (₽)</label> {/* <--- Новое поле */}
-                  <input type="number" required value={formData.depositAmount} onChange={e => setFormData({...formData, depositAmount: Number(e.target.value)})} className="w-full p-2 bg-neutral-700 rounded border border-neutral-600 focus:border-blue-500 outline-none" />
-                </div>
-              </div>
-              
-              <div className="flex space-x-4 pt-4">
-                <button type="submit" className="flex-1 bg-blue-600 hover:bg-blue-700 py-2 rounded font-medium transition-colors">Создать</button>
-                <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 bg-neutral-700 hover:bg-neutral-600 py-2 rounded font-medium transition-colors">Отмена</button>
-              </div>
-            </form>
-          </div>
+      {pageError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+        >
+          {pageError}
+          <button
+            type="button"
+            onClick={() => setPageError('')}
+            className="text-xs text-rose-300 hover:text-rose-100"
+          >
+            Скрыть
+          </button>
         </div>
       )}
+
+      {notice && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+        >
+          <CheckIcon className="size-4" />
+          {notice}
+        </div>
+      )}
+
+      {/* Переключатель периода (ТЗ, F-01) */}
+      <div className="inline-flex rounded-xl border border-ink-700 bg-ink-850 p-1">
+        {PERIODS.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            onClick={() => setPeriod(item.value)}
+            className={cx(
+              'rounded-lg px-4 py-1.5 text-sm transition-colors',
+              period === item.value
+                ? 'bg-accent-600 font-medium text-white shadow-sm'
+                : 'text-ink-300 hover:text-ink-100',
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard
+          label="Записей за период"
+          value={String(stats.total)}
+          icon={<CalendarIcon className="size-4" />}
+        />
+        <StatCard
+          label="Ожидают депозит"
+          value={String(stats.pendingDeposits)}
+          icon={<ClockIcon className="size-4" />}
+          tone="warning"
+        />
+        <StatCard
+          label="Выручка (выполнено)"
+          value={formatMoney(stats.revenue)}
+          icon={<WalletIcon className="size-4" />}
+          tone="success"
+        />
+      </div>
+
+      <Card className="p-0">
+        <div className="flex items-center justify-between px-5 py-4">
+          <h2 className="text-sm font-semibold text-ink-200">Записи</h2>
+          <span className="text-xs text-ink-400">Всего: {visibleBookings.length}</span>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-ink-400">
+            <Spinner className="size-4" />
+            Загрузка записей…
+          </div>
+        ) : visibleBookings.length === 0 ? (
+          <EmptyState
+            className="m-5"
+            icon={<CalendarIcon className="size-5" />}
+            title="Записей за период нет"
+            description="Создайте первую запись или переключите период."
+            action={
+              <Button size="sm" variant="secondary" onClick={openCreate}>
+                Создать запись
+              </Button>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-y border-ink-700/70 bg-ink-900/40 text-xs uppercase tracking-wide text-ink-400">
+                  <th className="px-5 py-3 font-medium">Клиент</th>
+                  <th className="px-3 py-3 font-medium">Дата и время</th>
+                  <th className="px-3 py-3 font-medium">Кресло</th>
+                  <th className="px-3 py-3 font-medium">Услуга</th>
+                  <th className="px-3 py-3 font-medium">Статус</th>
+                  <th className="px-3 py-3 font-medium">Депозит</th>
+                  <th className="px-5 py-3 text-right font-medium">Действия</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-800">
+                {visibleBookings.map((booking) => {
+                  const meta = getBookingStatus(booking.status);
+
+                  return (
+                    <tr key={booking.id} className="transition-colors hover:bg-ink-800/40">
+                      <td className="px-5 py-3">
+                        <p className="font-medium text-ink-100">
+                          {cleanClientName(booking.clientName)}
+                        </p>
+                        <p className="text-xs text-ink-400">
+                          {booking.clientPhone || 'Телефон не указан'}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3 text-ink-300">
+                        <p>{formatDate(booking.startAt)}</p>
+                        <p className="text-xs text-ink-400">
+                          {formatTime(booking.startAt)} · {booking.duration} мин
+                        </p>
+                      </td>
+                      <td className="px-3 py-3 text-ink-300">{booking.seatName || 'Своё место'}</td>
+                      <td className="px-3 py-3">
+                        <p className="text-ink-200">{booking.serviceName}</p>
+                        <p className="text-xs text-ink-400">{formatMoney(booking.price)}</p>
+                      </td>
+                      <td className="px-3 py-3">
+                        {/* Смена статуса (ТЗ, F-05) */}
+                        <select
+                          value={booking.status}
+                          onChange={(event) =>
+                            handleStatusChange(booking.id, event.target.value)
+                          }
+                          className={cx(
+                            'cursor-pointer rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none',
+                            meta.badge,
+                          )}
+                        >
+                          {BOOKING_STATUSES.map((status) => (
+                            <option
+                              key={status.value}
+                              value={status.value}
+                              className="bg-ink-850 text-ink-100"
+                            >
+                              {status.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-3 py-3">
+                        {booking.depositAmount > 0 ? (
+                          booking.depositStatus === 'PENDING' ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => handleMarkDepositPaid(booking.id)}
+                              className="border-amber-400/30 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20"
+                            >
+                              {formatMoney(booking.depositAmount)}
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-ink-300">
+                              {formatMoney(booking.depositAmount)}
+                              <span className="text-ink-500"> · </span>
+                              {DEPOSIT_LABELS[booking.depositStatus]}
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-ink-500">—</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(booking)}
+                            title="Редактировать"
+                            className="rounded-lg p-2 text-ink-400 transition-colors hover:bg-ink-700 hover:text-ink-100"
+                          >
+                            <PencilIcon className="size-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCancel(booking.id)}
+                            title="Отменить запись"
+                            className="rounded-lg p-2 text-ink-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                          >
+                            <TrashIcon className="size-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Modal
+        open={isModalOpen}
+        onClose={closeModal}
+        title={editingId ? 'Редактирование записи' : 'Новая запись'}
+        description="Заполните данные клиента, время и параметры сеанса."
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeModal} type="button">
+              Отмена
+            </Button>
+            <Button type="submit" form="booking-form" loading={saving}>
+              {editingId ? 'Сохранить' : 'Создать'}
+            </Button>
+          </>
+        }
+      >
+        {formError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-200"
+          >
+            {formError}
+          </div>
+        )}
+
+        <form id="booking-form" onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Имя клиента">
+              <Input
+                required
+                value={formData.clientName}
+                onChange={(event) =>
+                  setFormData({ ...formData, clientName: event.target.value })
+                }
+              />
+            </Field>
+            <Field label="Телефон">
+              <Input
+                type="tel"
+                required
+                placeholder="+7 900 000-00-00"
+                value={formData.clientPhone}
+                onChange={(event) =>
+                  setFormData({ ...formData, clientPhone: event.target.value })
+                }
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Услуга">
+              <Input
+                required
+                value={formData.serviceName}
+                onChange={(event) =>
+                  setFormData({ ...formData, serviceName: event.target.value })
+                }
+              />
+            </Field>
+            <Field label="Длительность, мин">
+              <Input
+                type="number"
+                min={15}
+                step={15}
+                required
+                value={formData.duration}
+                onChange={(event) =>
+                  setFormData({ ...formData, duration: Number(event.target.value) })
+                }
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Дата">
+              <Input
+                type="date"
+                required
+                value={formData.date}
+                onChange={(event) => setFormData({ ...formData, date: event.target.value })}
+              />
+            </Field>
+            <Field label="Время">
+              <Input
+                type="time"
+                required
+                value={formData.time}
+                onChange={(event) => setFormData({ ...formData, time: event.target.value })}
+              />
+            </Field>
+          </div>
+
+          <Field label="Рабочее место">
+            <Select
+              value={formData.seatId}
+              onChange={(event) => setFormData({ ...formData, seatId: event.target.value })}
+            >
+              <option value="">Без кресла (своё место)</option>
+              {seats.map((seat) => (
+                <option key={seat.id} value={seat.id}>
+                  {seat.name}
+                  {seat.workspace ? ` — ${seat.workspace.name}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Стоимость, ₽">
+              <Input
+                type="number"
+                min={0}
+                required
+                value={formData.price}
+                onChange={(event) =>
+                  setFormData({ ...formData, price: Number(event.target.value) })
+                }
+              />
+            </Field>
+            <Field label="Депозит, ₽" hint="0 — без депозита">
+              <Input
+                type="number"
+                min={0}
+                required
+                value={formData.depositAmount}
+                onChange={(event) =>
+                  setFormData({ ...formData, depositAmount: Number(event.target.value) })
+                }
+              />
+            </Field>
+          </div>
+        </form>
+      </Modal>
     </div>
+  );
+};
+
+/** Карточка показателя с иконкой. */
+const StatCard = ({
+  label,
+  value,
+  icon,
+  tone = 'accent',
+}: {
+  label: string;
+  value: string;
+  icon: ReactNode;
+  tone?: 'accent' | 'warning' | 'success';
+}) => {
+  const tones = {
+    accent: 'text-accent-300 bg-accent-500/10 ring-accent-500/20',
+    warning: 'text-amber-300 bg-amber-400/10 ring-amber-400/20',
+    success: 'text-emerald-300 bg-emerald-400/10 ring-emerald-400/20',
+  };
+
+  return (
+    <Card className="flex items-center gap-4">
+      <span
+        className={cx(
+          'flex size-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset',
+          tones[tone],
+        )}
+      >
+        {icon}
+      </span>
+      <div>
+        <p className="text-xs uppercase tracking-wide text-ink-400">{label}</p>
+        <p className="mt-0.5 text-xl font-semibold text-ink-100">{value}</p>
+      </div>
+    </Card>
   );
 };

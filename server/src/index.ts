@@ -1,24 +1,19 @@
-import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
-import authRoutes from './routes/auth.routes'; 
-import bookingRoutes from './routes/booking.routes'; 
+import './env';
+import { createApp } from './app';
 
-dotenv.config();
+const PORT = Number(process.env.PORT) || 5000;
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+const app = createApp();
 
-app.use(cors());
-app.use(express.json());
-
-app.use('/api/auth', authRoutes);
-app.use('/api/bookings', bookingRoutes);
-
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'TattooFlow API is running' });
+const server = app.listen(PORT, () => {
+  console.log(`TattooFlow API запущен на порту ${PORT}`);
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
-});
+// Корректное завершение: даём открытым соединениям закрыться
+const shutdown = () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+};
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

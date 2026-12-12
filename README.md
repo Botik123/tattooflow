@@ -1,53 +1,147 @@
 # TattooFlow
 
-Веб-приложение для тату-мастеров и организаторов коворкинг-пространств.
+Система управления тату-коворкингом: расписание сеансов, кресла, база клиентов,
+депозиты и профиль мастера.
 
-## Технологии
-- **Frontend**: React + Vite + TypeScript + Tailwind CSS
-- **Backend**: Node.js + Express + TypeScript + Prisma
-- **Database**: PostgreSQL
-- **Auth**: JWT (access + refresh) + bcrypt
+**Стек:** React 19 + Vite + TypeScript + Tailwind CSS 4 · Node.js + Express 5 +
+Prisma 7 + PostgreSQL · JWT (access + refresh) + bcrypt.
 
-## Структура проекта
-tattooflow/
-├── client/ # Frontend (React)
-├── server/ # Backend (Express)
-├── docs/ # Документация, ER-диаграммы
-└── docker-compose.yml
+---
+
+## Возможности
+
+| Блок | Что умеет |
+| --- | --- |
+| Расписание | Записи на день/неделю/месяц, создание, редактирование, отмена |
+| Конфликты | Запрет двух записей у мастера и двух мастеров на одном кресле |
+| Статусы | Запланирована → Подтверждена → Выполнена / Отменена / Неявка |
+| Депозиты | Сумма и статус (ожидает / оплачен / возвращён) |
+| Коворкинг | Сетка «кресла × время», бронь кресла, загрузка по дням |
+| Клиенты | Поиск, история сеансов, суммы, заметки |
+| Профиль | Bio, портфолио, соцсети мастера |
+| Уведомления | Напоминания о записях в ближайшие 24 часа |
+| Доступ | Регистрация/вход, роли `MASTER` / `CLIENT` / `ADMIN`, refresh-токены |
+
+## Структура
+
+```
+Projeckt/
+├── client/            # React SPA (Vite)
+│   ├── src/api/       # axios-клиент + автообновление токена
+│   ├── src/components # Layout, UI-кит, иконки
+│   ├── src/lib/       # форматирование, статусы, обработка ошибок
+│   └── src/pages/     # Auth, Dashboard, Clients, Workspace, Profile
+├── server/            # Express API
+│   ├── prisma/        # схема БД
+│   ├── src/controllers
+│   ├── src/middleware # auth, валидация zod
+│   ├── src/routes
+│   ├── src/utils      # расчёт слотов, JWT
+│   └── tests/         # jest + supertest
+├── docs/DEPLOY.md     # инструкция по хостингу
+├── render.yaml        # Blueprint для Render (один сервис)
+└── docker-compose.yml # PostgreSQL для локальной разработки
+```
 
 ## Быстрый старт
+
+Требования: **Node.js 20+**, **Docker** (или локальный PostgreSQL).
+
 ```bash
-# 1. Поднять БД
-docker-compose up -d
+# 1. База данных
+docker compose up -d
 
-# 2. Установить зависимости
-cd server && npm install
-cd ../client && npm install
+# 2. Зависимости
+npm install --prefix server
+npm install --prefix client
 
-# 3. Запустить миграции
-cd server && npx prisma migrate dev
+# 3. Переменные окружения
+copy server\.env.example server\.env      # Windows
+# cp server/.env.example server/.env      # macOS/Linux
 
-# 4. Запустить серверы
-cd server && npm run dev
-cd client && npm run dev
+# 4. Схема БД
+npm run db:push --prefix server
 
-Документация
-Техническое задание (будет добавлено)
+# 5. Запуск (два терминала)
+npm run dev --prefix server   # http://localhost:5000
+npm run dev --prefix client   # http://localhost:5173
+```
 
-API-спецификация (в разработке)
+Откройте http://localhost:5173, зарегистрируйтесь с ролью **Мастер** — разделы
+появятся автоматически. Коворкинг с тремя креслами создаётся при первом открытии
+раздела «Коворкинг» или «Расписание».
 
+> В dev-режиме Vite проксирует `/api` на `localhost:5000`, поэтому
+> `VITE_API_URL` можно не задавать.
 
-**3. `.editorconfig`**
-```ini
-root = true
+## Переменные окружения
 
-[*]
-charset = utf-8
-end_of_line = lf
-insert_final_newline = true
-indent_style = space
-indent_size = 2
-trim_trailing_whitespace = true
+**`server/.env`**
 
-[*.md]
-trim_trailing_whitespace = false
+| Переменная | Назначение |
+| --- | --- |
+| `PORT` | Порт API (по умолчанию `5000`) |
+| `DATABASE_URL` | Строка подключения PostgreSQL |
+| `JWT_SECRET` | Секрет access-токена (15 мин) |
+| `JWT_REFRESH_SECRET` | Секрет refresh-токена (7 дней) |
+| `CORS_ORIGIN` | Источники фронтенда через запятую |
+| `CLIENT_DIST` | Необязательно: путь к собранному клиенту |
+
+**`client/.env`** (необязательно)
+
+| Переменная | Назначение |
+| --- | --- |
+| `VITE_API_URL` | Базовый URL API. Пусто — относительный `/api` |
+
+## Скрипты
+
+| Команда | Где | Что делает |
+| --- | --- | --- |
+| `npm run dev` | client/server | Dev-сервер с HMR / `tsx watch` |
+| `npm run build` | client/server | Production-сборка |
+| `npm start` | server | Запуск собранного API |
+| `npm run lint` | client | oxlint |
+| `npm test` | server | Jest (16 тестов) |
+| `npm run db:push` | server | Применить схему Prisma к БД |
+
+## API
+
+Все маршруты, кроме `/api/auth/*` и `/api/health`, требуют
+`Authorization: Bearer <accessToken>`.
+
+| Метод | Маршрут | Описание |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | Регистрация |
+| `POST` | `/api/auth/login` | Вход |
+| `POST` | `/api/auth/refresh` | Обновление пары токенов |
+| `GET` | `/api/auth/me` | Текущий пользователь и профиль |
+| `GET` | `/api/bookings` | Записи мастера |
+| `POST` | `/api/bookings` | Создать запись |
+| `PATCH` | `/api/bookings/:id` | Редактировать |
+| `PATCH` | `/api/bookings/:id/status` | Сменить статус |
+| `PATCH` | `/api/bookings/:id/deposit` | Статус депозита |
+| `DELETE` | `/api/bookings/:id` | Отменить |
+| `GET` | `/api/clients` | Клиенты (`?q=`) |
+| `GET` | `/api/clients/:id` | Карточка клиента |
+| `GET` | `/api/workspaces/seats` | Кресла |
+| `GET` | `/api/workspaces/day?date=` | Сетка загрузки |
+| `GET` | `/api/workspaces/seats/:id/slots?date=` | Свободные слоты |
+| `POST` | `/api/workspaces/seats/:id/reserve` | Бронь кресла |
+| `GET/PUT` | `/api/master` | Профиль мастера |
+| `GET` | `/api/notifications` | Напоминания |
+| `GET` | `/api/admin/load` | Загрузка (ADMIN/MASTER) |
+| `GET` | `/api/health` | Health-check |
+
+## Деплой
+
+Подробная инструкция — в [docs/DEPLOY.md](docs/DEPLOY.md).
+
+Коротко:
+
+- **Один сервис** (проще всего): `render.yaml` → Express отдаёт API и статику.
+- **Раздельно**: фронт на Vercel/Netlify (`client/vercel.json`,
+  `client/public/_redirects`), API на Render/Railway.
+
+## Лицензия
+
+См. [LICENSE](LICENSE).

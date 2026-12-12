@@ -1,1 +1,101 @@
-@import "tailwindcss"
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Дизайн-токены TattooFlow.
+   Тёмная «чернильная» палитра + фиолетовый акцент.
+   В Tailwind v4 переменные из @theme автоматически становятся утилитами:
+   --color-ink-800  ->  bg-ink-800 / text-ink-800 / border-ink-800
+--------------------------------------------------------------------------- */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+
+  --color-ink-950: #07090d;
+  --color-ink-900: #0c0f15;
+  --color-ink-850: #11151d;
+  --color-ink-800: #161b25;
+  --color-ink-700: #1f2633;
+  --color-ink-600: #2b3444;
+  --color-ink-500: #3b4659;
+  --color-ink-400: #6b7789;
+  --color-ink-300: #98a3b3;
+  --color-ink-200: #c3cbd7;
+  --color-ink-100: #e6eaf0;
+
+  --color-accent-300: #c4b5fd;
+  --color-accent-400: #a78bfa;
+  --color-accent-500: #8b5cf6;
+  --color-accent-600: #7c3aed;
+  --color-accent-700: #6d28d9;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+
+  --animate-fade-in: fade-in 0.18s ease-out;
+  --animate-slide-up: slide-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-ink-950 text-ink-100 font-sans antialiased;
+    /* Мягкое свечение акцента на фоне */
+    background-image:
+      radial-gradient(60rem 30rem at 15% -10%, rgb(139 92 246 / 0.12), transparent 60%),
+      radial-gradient(45rem 25rem at 110% 5%, rgb(124 58 237 / 0.08), transparent 55%);
+    background-attachment: fixed;
+  }
+
+  /* Единое фокус-кольцо для интерактивных элементов */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent-400;
+  }
+
+  ::selection {
+    @apply bg-accent-500/30 text-white;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-ink-600;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-ink-500;
+  }
+}
+
+@utility card-surface {
+  @apply rounded-2xl border border-ink-700/80 bg-ink-850/70 backdrop-blur-sm;
+}

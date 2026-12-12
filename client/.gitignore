@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Переменные окружения (шаблон .env.example коммитим)
+.env
+.env.*
+!.env.example
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
