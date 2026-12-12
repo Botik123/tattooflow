@@ -87,13 +87,13 @@ model Booking {
   startAt    DateTime
   endAt      DateTime
   status     BookingStatus @default(PLANNED)
-  references String[] // референсы/эскизы
+  references String[]
   
   master     Master   @relation(fields: [masterId], references: [id])
   client     Client   @relation(fields: [clientId], references: [id])
   seat       Seat?    @relation(fields: [seatId], references: [id])
   service    Service  @relation(fields: [serviceId], references: [id])
-  deposit    Deposit?
+  deposit    Deposit? 
 }
 
 model SeatReservation {

@@ -16,7 +16,7 @@ export const Dashboard = () => {
     date: '',
     time: '',
     price: 5000,
-    depositAmount: 1000 // <--- Добавлено поле для депозита
+    depositAmount: 1000
   });
 
   const handleLogout = () => {
@@ -56,7 +56,7 @@ export const Dashboard = () => {
         startAt,
         endAt,
         price: Number(formData.price),
-        depositAmount: Number(formData.depositAmount) // <--- Передаем депозит
+        depositAmount: Number(formData.depositAmount) 
       }, {
         headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` }
       });
@@ -77,8 +77,19 @@ export const Dashboard = () => {
       fetchBookings();
     } catch (error: any) {
       console.error(error);
-      // Выводим ошибку от бэкенда (например, про конфликт)
       alert(error.response?.data?.error || 'Ошибка при создании записи');
+    }
+  };
+    const handleMarkDepositPaid = async (bookingId: string) => {
+    try {
+      await api.patch(`/bookings/${bookingId}/deposit`, 
+        { status: 'PAID' },
+        { headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` } }
+      );
+      fetchBookings(); 
+    } catch (error) {
+      console.error(error);
+      alert('Ошибка при обновлении депозита');
     }
   };
 
@@ -135,7 +146,8 @@ export const Dashboard = () => {
                     <th className="pb-3 px-2">Дата и время</th>
                     <th className="pb-3 px-2">Услуга</th>
                     <th className="pb-3 px-2">Статус</th>
-                    <th className="pb-3 px-2">Депозит</th> {/* <--- Новая колонка */}
+                    <th className="pb-3 px-2">Депозит</th> 
+                    {/* <--- Новая колонка */}
                   </tr>
                 </thead>
                 <tbody>
@@ -153,7 +165,19 @@ export const Dashboard = () => {
                         </span>
                       </td>
                       <td className="py-3 px-2 text-neutral-400">
-                        {booking.depositAmount > 0 ? `${booking.depositAmount} ₽ (${booking.depositStatus === 'PENDING' ? 'Ожидает' : 'Оплачен'})` : '—'}
+                        {booking.depositAmount > 0 ? (
+                          <div className="flex items-center gap-2">
+                            <span>{`${booking.depositAmount} ₽ (${booking.depositStatus === 'PENDING' ? 'Ожидает' : 'Оплачен'})`}</span>
+                            {booking.depositStatus === 'PENDING' && (
+                              <button
+                                onClick={() => handleMarkDepositPaid(booking.id)}
+                                className="text-xs px-2 py-1 bg-green-600 hover:bg-green-700 text-white rounded transition-colors"
+                              >
+                                Оплатить
+                              </button>
+                            )}
+                          </div>
+                        ) : '—'}
                       </td>
                     </tr>
                   ))}

@@ -121,3 +121,36 @@ export const getBookings = async (req: AuthRequest, res: Response) => {
     res.status(500).json({ error: 'Ошибка при получении записей' });
   }
 };
+
+export const updateDepositStatus = async (req: AuthRequest, res: Response) => {
+  try {
+    const bookingId = String(req.params.bookingId);
+    const { status } = req.body; 
+    const userId = req.user?.userId;
+
+    if (!userId) return res.status(401).json({ error: 'Неавторизован' });
+
+    const master = await prisma.master.findUnique({ where: { userId } });
+    if (!master) return res.status(404).json({ error: 'Мастер не найден' });
+
+    const booking = await prisma.booking.findFirst({
+      where: { id: bookingId, masterId: master.id },
+      include: { deposit: true }
+    });
+
+    if (!booking || !booking.deposit) {
+      return res.status(404).json({ error: 'Депозит для этой записи не найден' });
+    }
+
+    
+    const updatedDeposit = await prisma.deposit.update({
+      where: { id: booking.deposit.id },
+      data: { status }
+    });
+
+    res.json({ message: 'Статус депозита обновлен', deposit: updatedDeposit });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Ошибка при обновлении депозита' });
+  }
+};
