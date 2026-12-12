@@ -1,0 +1,15 @@
+meta:
+  environment: node
+  toolchain:
+    name: npm
+    version: "20"
+
+build:
+  additionalCommands:
+    - npm ci
+    - npx prisma generate
+    - npx prisma migrate deploy
+
+run:
+  scriptName: dist/index.js
+  containerPort: 5000
