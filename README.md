@@ -141,7 +141,3 @@ npm run dev --prefix client   # http://localhost:5173
 - **Один сервис** (проще всего): `render.yaml` → Express отдаёт API и статику.
 - **Раздельно**: фронт на Vercel/Netlify (`client/vercel.json`,
   `client/public/_redirects`), API на Render/Railway.
-
-## Лицензия
-
-См. [LICENSE](LICENSE).
