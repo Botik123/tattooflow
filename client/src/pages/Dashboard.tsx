@@ -174,10 +174,6 @@ export const Dashboard = () => {
 
   const openEdit = (booking: Booking) => {
     const start = new Date(booking.startAt);
-    const duration = Math.max(
-      15,
-      Math.round((new Date(booking.endAt).getTime() - start.getTime()) / 60000),
-    );
 
     setEditingId(booking.id);
     setFormData({
@@ -186,7 +182,7 @@ export const Dashboard = () => {
       serviceName: booking.serviceName,
       date: toDateInputValue(start),
       time: toTimeInputValue(start),
-      duration: duration || 120,
+      duration: booking.duration,
       price: booking.price,
       depositAmount: booking.depositAmount,
       seatId: booking.seatId ?? '',

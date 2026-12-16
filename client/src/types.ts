@@ -41,6 +41,7 @@ export interface ClientSession {
   id: string;
   serviceName: string;
   price: number;
+  duration: number;
   startAt: string;
   endAt: string;
   status: BookingStatus;

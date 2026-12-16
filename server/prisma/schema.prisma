@@ -86,6 +86,10 @@ model Booking {
   seatId     String?
   startAt    DateTime
   endAt      DateTime
+  // Снапшот условий сеанса на момент записи: правка записи не меняет
+  // ни справочник услуг, ни другие записи с той же услугой.
+  duration   Int      @default(120) // минуты
+  price      Decimal  @default(0)
   status     BookingStatus @default(PLANNED)
   references String[]
   

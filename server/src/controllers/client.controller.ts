@@ -1,7 +1,18 @@
 import { Response } from 'express';
+import type { $Enums } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { resolveMaster } from '../lib/master';
 import { AuthRequest } from '../middleware/auth';
+
+/**
+ * Отменённые записи и неявки не считаются состоявшимися сеансами:
+ * они есть в истории, но не входят в счёт и статистику клиента.
+ */
+const BILLABLE_STATUSES: $Enums.BookingStatus[] = ['PLANNED', 'CONFIRMED', 'DONE'];
+
+/** Записи клиента, участвующие в подсчёте суммы и количества сеансов. */
+const billableBookings = <T extends { status: $Enums.BookingStatus }>(bookings: T[]) =>
+  bookings.filter((booking) => BILLABLE_STATUSES.includes(booking.status));
 
 /**
  * База клиентов мастера (ТЗ, F-06 / F-08).
@@ -29,7 +40,6 @@ export const getClients = async (req: AuthRequest, res: Response) => {
       include: {
         bookings: {
           where: { masterId: master.id },
-          include: { service: true, deposit: true },
           orderBy: { startAt: 'desc' },
         },
       },
@@ -37,15 +47,20 @@ export const getClients = async (req: AuthRequest, res: Response) => {
     });
 
     res.json(
-      clients.map((c) => ({
-        id: c.id,
-        phone: c.phone,
-        social: c.social,
-        notes: c.notes,
-        sessionsCount: c.bookings.length,
-        lastVisitAt: c.bookings[0]?.startAt ?? null,
-        totalSpent: c.bookings.reduce((sum, b) => sum + Number(b.service.price), 0),
-      })),
+      clients.map((c) => {
+        const visits = billableBookings(c.bookings);
+
+        return {
+          id: c.id,
+          phone: c.phone,
+          social: c.social,
+          notes: c.notes,
+          sessionsCount: visits.length,
+          // Записи отсортированы по убыванию: первая — самый последний визит
+          lastVisitAt: visits[0]?.startAt ?? null,
+          totalSpent: visits.reduce((sum, booking) => sum + Number(booking.price), 0),
+        };
+      }),
     );
   } catch (error) {
     console.error(error);
@@ -53,7 +68,7 @@ export const getClients = async (req: AuthRequest, res: Response) => {
   }
 };
 
-/** Карточка клиента с историей сеансов (ТЗ, F-06). */
+/** Карточка клиента с историей сеансов и теми же агрегатами, что и в списке. */
 export const getClientById = async (req: AuthRequest, res: Response) => {
   try {
     const master = await resolveMaster(req, res);
@@ -72,15 +87,22 @@ export const getClientById = async (req: AuthRequest, res: Response) => {
 
     if (!client) return res.status(404).json({ error: 'Клиент не найден' });
 
+    const visits = billableBookings(client.bookings);
+
     res.json({
       id: client.id,
       phone: client.phone,
       social: client.social,
       notes: client.notes,
+      sessionsCount: visits.length,
+      lastVisitAt: visits[0]?.startAt ?? null,
+      totalSpent: visits.reduce((sum, booking) => sum + Number(booking.price), 0),
       sessions: client.bookings.map((b) => ({
         id: b.id,
         serviceName: b.service.name,
-        price: Number(b.service.price),
+        // Цена и длительность — из записи, а не из справочника услуг
+        price: Number(b.price),
+        duration: b.duration,
         startAt: b.startAt,
         endAt: b.endAt,
         status: b.status,

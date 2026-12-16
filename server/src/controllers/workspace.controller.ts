@@ -1,12 +1,14 @@
 import { Response } from 'express';
-import type { $Enums } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { resolveMaster } from '../lib/master';
+import {
+  collectSeatBusyIntervals,
+  findMasterConflict,
+  findSeatConflict,
+  seatConflictMessage,
+} from '../lib/schedule';
 import { AuthRequest } from '../middleware/auth';
-import { dayWindow, getFreeSlots, getSlotGrid, hasConflict, type Interval } from '../utils/slots';
-
-/** Статусы, при которых кресло реально занято. */
-const ACTIVE_STATUSES: $Enums.BookingStatus[] = ['PLANNED', 'CONFIRMED', 'DONE'];
+import { dayWindow, getFreeSlots, getSlotGrid, hasConflict } from '../utils/slots';
 
 /**
  * Демо-данные: при первом запуске на пустой БД создаём коворкинг с тремя креслами,
@@ -41,34 +43,6 @@ export const getSeats = async (_req: AuthRequest, res: Response) => {
   }
 };
 
-/** Занятый интервал с привязкой к креслу. */
-type BusyInterval = Interval & { seatId: string | null };
-
-/** Занятые интервалы кресла: записи мастеров + брони кресла. */
-const collectBusyIntervals = async (seatIds: string[], from: Date, to: Date): Promise<BusyInterval[]> => {
-  const [bookings, reservations] = await Promise.all([
-    prisma.booking.findMany({
-      where: {
-        seatId: { in: seatIds },
-        status: { in: ACTIVE_STATUSES },
-        startAt: { lt: to },
-        endAt: { gt: from },
-      },
-      select: { seatId: true, startAt: true, endAt: true },
-    }),
-    prisma.seatReservation.findMany({
-      where: { seatId: { in: seatIds }, startAt: { lt: to }, endAt: { gt: from } },
-      select: { seatId: true, startAt: true, endAt: true },
-    }),
-  ]);
-
-  return [...bookings, ...reservations].map((item) => ({
-    seatId: item.seatId,
-    start: item.startAt,
-    end: item.endAt,
-  }));
-};
-
 /**
  * Свободные слоты одного кресла на день (ТЗ, F-12 / 6.2).
  */
@@ -86,14 +60,17 @@ export const getSeatSlots = async (req: AuthRequest, res: Response) => {
     }
 
     const { start, end } = dayWindow(day);
-    const busy = await collectBusyIntervals([seatId], start, end);
+    const busy = await collectSeatBusyIntervals([seatId], start, end);
 
     res.json({
       seatId: seat.id,
       seatName: seat.name,
       workspaceName: seat.workspace.name,
       date: rawDate ?? day.toISOString().slice(0, 10),
-      busy: busy.map(({ start: s, end: e }) => ({ start: s, end: e })),
+      busy: busy.map(({ start: slotStart, end: slotEnd }) => ({
+        start: slotStart,
+        end: slotEnd,
+      })),
       freeSlots: getFreeSlots(start, end, busy, 60),
       grid: getSlotGrid(start, end, busy, 60),
     });
@@ -122,7 +99,7 @@ export const getWorkspaceDay = async (req: AuthRequest, res: Response) => {
     });
 
     const seats = workspaces.flatMap((w) => w.seats.map((s) => ({ seat: s, workspaceName: w.name })));
-    const busy = await collectBusyIntervals(seats.map((s) => s.seat.id), start, end);
+    const busy = await collectSeatBusyIntervals(seats.map((s) => s.seat.id), start, end);
     const grid = getSlotGrid(start, end, [], 60);
 
     res.json({
@@ -164,9 +141,15 @@ export const reserveSeat = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Некорректный интервал времени' });
     }
 
-    const busy = await collectBusyIntervals([seatId], start, end);
-    if (hasConflict({ start, end }, busy)) {
-      return res.status(409).json({ error: 'Кресло уже занято на это время' });
+    // F-04: мастер не может быть в двух местах одновременно
+    if (await findMasterConflict({ masterId: master.id, start, end })) {
+      return res.status(409).json({ error: 'У вас уже есть запись на это время' });
+    }
+
+    // F-04 / F-13: кресло может быть занято записью или чужой бронью
+    const seatConflict = await findSeatConflict({ seatId, start, end });
+    if (seatConflict) {
+      return res.status(409).json({ error: seatConflictMessage(seatConflict) });
     }
 
     const reservation = await prisma.seatReservation.create({

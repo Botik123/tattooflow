@@ -1,11 +1,15 @@
 import { Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import bcrypt from 'bcrypt';
 import type { $Enums, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { resolveMaster } from '../lib/master';
+import {
+  findMasterConflict,
+  findSeatConflict,
+  seatConflictMessage,
+} from '../lib/schedule';
 import { AuthRequest } from '../middleware/auth';
-
-/** Статусы, при которых запись занимает время мастера и кресла. */
-const ACTIVE_STATUSES: $Enums.BookingStatus[] = ['PLANNED', 'CONFIRMED', 'DONE'];
 
 type BookingFull = Prisma.BookingGetPayload<{
   include: { client: true; service: true; deposit: true; seat: true };
@@ -19,8 +23,9 @@ const toBookingDto = (b: BookingFull) => ({
   clientPhone: b.client.phone,
   serviceId: b.service.id,
   serviceName: b.service.name,
-  duration: b.service.duration,
-  price: Number(b.service.price),
+  // Цена и длительность берутся из записи (снапшот), а не из справочника услуг
+  duration: b.duration,
+  price: Number(b.price),
   startAt: b.startAt,
   endAt: b.endAt,
   status: b.status,
@@ -38,51 +43,22 @@ const findOwnBooking = (masterId: string, bookingId: string) =>
   });
 
 /**
- * Ищет конфликт по времени: занятость мастера и (опционально) кресла.
- * Возвращает 'master', 'seat' или null, если слот свободен.
+ * Возвращает услугу мастера с указанным названием, создавая её при первом
+ * использовании. Существующая услуга НЕ перезаписывается: правка записи
+ * не должна менять справочник и другие записи.
  */
-const findConflict = async ({
-  masterId,
-  seatId,
-  start,
-  end,
-  excludeBookingId,
-}: {
-  masterId: string;
-  seatId?: string | null;
-  start: Date;
-  end: Date;
-  excludeBookingId?: string;
-}): Promise<'master' | 'seat' | null> => {
-  const exclude = excludeBookingId ? { id: { not: excludeBookingId } } : {};
+const ensureService = async (
+  masterId: string,
+  name: string,
+  duration: number,
+  price: number,
+) => {
+  const existing = await prisma.service.findFirst({ where: { masterId, name } });
+  if (existing) return existing;
 
-  const masterBusy = await prisma.booking.findFirst({
-    where: {
-      ...exclude,
-      masterId,
-      status: { in: ACTIVE_STATUSES },
-      startAt: { lt: end },
-      endAt: { gt: start },
-    },
+  return prisma.service.create({
+    data: { masterId, name, duration, price },
   });
-
-  if (masterBusy) return 'master';
-
-  if (seatId) {
-    const seatBusy = await prisma.booking.findFirst({
-      where: {
-        ...exclude,
-        seatId,
-        status: { in: ACTIVE_STATUSES },
-        startAt: { lt: end },
-        endAt: { gt: start },
-      },
-    });
-
-    if (seatBusy) return 'seat';
-  }
-
-  return null;
 };
 
 export const createBooking = async (req: AuthRequest, res: Response) => {
@@ -114,10 +90,14 @@ export const createBooking = async (req: AuthRequest, res: Response) => {
     let client = await prisma.client.findFirst({ where: { phone: clientPhone } });
 
     if (!client) {
+      // Пароль технического пользователя — случайный хэш: войти под ним нельзя,
+      // и в БД не остаётся пароля открытым текстом.
+      const placeholderPassword = await bcrypt.hash(randomUUID(), 10);
+
       const clientUser = await prisma.user.create({
         data: {
-          email: `${clientPhone}@temp.client`,
-          password: 'temp_password',
+          email: `client-${randomUUID()}@temp.tattooflow.local`,
+          password: placeholderPassword,
           role: 'CLIENT',
           client: {
             create: {
@@ -131,48 +111,58 @@ export const createBooking = async (req: AuthRequest, res: Response) => {
       client = clientUser.client;
     }
 
-    // Услуга переиспользуется, а не создаётся заново на каждую запись
-    const service =
-      (await prisma.service.findFirst({ where: { masterId: master.id, name: serviceName } })) ??
-      (await prisma.service.create({
-        data: {
-          name: serviceName || 'Тату-сеанс',
-          duration: duration || 120,
-          price: price || 0,
-          masterId: master.id,
-        },
-      }));
-
-    const conflict = await findConflict({
-      masterId: master.id,
-      seatId,
-      start: new Date(startAt),
-      end: new Date(endAt),
-    });
-
-    if (conflict === 'master') {
-      return res.status(400).json({ error: 'На это время у вас уже есть запись' });
+    if (!client) {
+      return res.status(500).json({ error: 'Не удалось создать карточку клиента' });
     }
-    if (conflict === 'seat') {
-      return res.status(400).json({ error: 'Это кресло уже занято на выбранное время' });
+
+    const serviceNameFinal = serviceName || 'Тату-сеанс';
+    const durationFinal = duration ?? 120;
+    const priceFinal = price ?? 0;
+
+    // Справочник услуг только пополняется, но не перезаписывается
+    const service = await ensureService(master.id, serviceNameFinal, durationFinal, priceFinal);
+
+    const start = new Date(startAt);
+    const end = new Date(endAt);
+
+    // F-04: мастер не может вести две записи одновременно
+    if (await findMasterConflict({ masterId: master.id, start, end })) {
+      return res.status(400).json({ error: 'У вас уже есть запись на это время' });
+    }
+
+    // F-04 / F-13: кресло не может быть занято записью или бронью другого мастера
+    if (seatId) {
+      const seatConflict = await findSeatConflict({
+        seatId,
+        start,
+        end,
+        // Своя бронь кресла не мешает: мастер арендует место для работы
+        ignoreReservationsOfMasterId: master.id,
+      });
+
+      if (seatConflict) {
+        return res.status(400).json({ error: seatConflictMessage(seatConflict) });
+      }
     }
 
     const booking = await prisma.booking.create({
       data: {
         masterId: master.id,
-        clientId: client!.id,
+        clientId: client.id,
         serviceId: service.id,
         seatId: seatId || null,
-        startAt: new Date(startAt),
-        endAt: new Date(endAt),
+        startAt: start,
+        endAt: end,
+        duration: durationFinal,
+        price: priceFinal,
         deposit: depositAmount
           ? { create: { amount: depositAmount, status: 'PENDING' } }
           : undefined,
       },
-      include: { deposit: true },
+      include: { client: true, service: true, deposit: true, seat: true },
     });
 
-    res.status(201).json({ message: 'Запись создана', booking });
+    res.status(201).json({ message: 'Запись создана', booking: toBookingDto(booking) });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Ошибка при создании записи' });
@@ -270,42 +260,56 @@ export const updateBooking = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Время окончания должно быть позже времени начала' });
     }
 
-    const conflict = await findConflict({
-      masterId: master.id,
-      seatId,
-      start: nextStart,
-      end: nextEnd,
-      excludeBookingId: booking.id,
-    });
-
-    if (conflict === 'master') {
-      return res.status(400).json({ error: 'На это время у вас уже есть запись' });
-    }
-    if (conflict === 'seat') {
-      return res.status(400).json({ error: 'Это кресло уже занято на выбранное время' });
+    // F-04: проверяем и занятость мастера, и занятость кресла (записи + брони)
+    if (
+      await findMasterConflict({
+        masterId: master.id,
+        start: nextStart,
+        end: nextEnd,
+        excludeBookingId: booking.id,
+      })
+    ) {
+      return res.status(400).json({ error: 'У вас уже есть запись на это время' });
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      if (serviceName || duration || price !== undefined) {
-        await tx.service.update({
-          where: { id: booking.serviceId },
-          data: {
-            name: serviceName ?? booking.service.name,
-            duration: duration ?? booking.service.duration,
-            price: price ?? booking.service.price,
-          },
-        });
-      }
-
-      return tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          startAt: nextStart,
-          endAt: nextEnd,
-          ...(seatId !== undefined ? { seatId: seatId || null } : {}),
-        },
-        include: { client: true, deposit: true, service: true, seat: true },
+    if (seatId) {
+      const seatConflict = await findSeatConflict({
+        seatId,
+        start: nextStart,
+        end: nextEnd,
+        excludeBookingId: booking.id,
+        ignoreReservationsOfMasterId: master.id,
       });
+
+      if (seatConflict) {
+        return res.status(400).json({ error: seatConflictMessage(seatConflict) });
+      }
+    }
+
+    // Смена названия услуги переключает запись на другую услугу справочника,
+    // но не переписывает её цену/длительность для остальных записей.
+    let serviceId = booking.serviceId;
+    if (serviceName && serviceName !== booking.service.name) {
+      const service = await ensureService(
+        master.id,
+        serviceName,
+        duration ?? booking.duration,
+        price ?? Number(booking.price),
+      );
+      serviceId = service.id;
+    }
+
+    const updated = await prisma.booking.update({
+      where: { id: booking.id },
+      data: {
+        startAt: nextStart,
+        endAt: nextEnd,
+        serviceId,
+        ...(duration !== undefined ? { duration } : {}),
+        ...(price !== undefined ? { price } : {}),
+        ...(seatId !== undefined ? { seatId: seatId || null } : {}),
+      },
+      include: { client: true, deposit: true, service: true, seat: true },
     });
 
     if (depositAmount !== undefined) {
