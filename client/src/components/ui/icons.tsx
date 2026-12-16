@@ -83,6 +83,13 @@ export const TrashIcon = (props: IconProps) => (
   </svg>
 );
 
+export const ShieldIcon = (props: IconProps) => (
+  <svg {...base} {...props}>
+    <path d="M12 3.5 5 6v5.5c0 4.2 2.9 7.5 7 9 4.1-1.5 7-4.8 7-9V6l-7-2.5Z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);
+
 export const MenuIcon = (props: IconProps) => (
   <svg {...base} {...props}>
     <path d="M4 7h16M4 12h16M4 17h16" />

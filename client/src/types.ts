@@ -72,6 +72,67 @@ export interface WorkspaceDay {
   seats: WorkspaceSeatRow[];
 }
 
+/** Кресло в коворкинге администратора со статистикой на день. */
+export interface AdminSeat {
+  id: string;
+  name: string;
+  busyHours: number;
+  reservationsCount: number;
+  bookingsCount: number;
+}
+
+export interface AdminSeatsResponse {
+  workspace: { id: string; name: string };
+  date: string;
+  seats: AdminSeat[];
+}
+
+/** Слот сетки администратора: с указанием, кто и чем занят. */
+export interface AdminSlot {
+  start: string;
+  busy: boolean;
+  kind?: 'booking' | 'reservation';
+  masterEmail?: string;
+  clientName?: string | null;
+  label?: string;
+}
+
+export interface AdminReservation {
+  id: string;
+  masterEmail: string;
+  startAt: string;
+  endAt: string;
+}
+
+export interface AdminWorkspaceDay {
+  date: string;
+  workspace: { id: string; name: string };
+  grid: Array<{ start: string; end: string }>;
+  seats: Array<{
+    seatId: string;
+    seatName: string;
+    slots: AdminSlot[];
+    reservations: AdminReservation[];
+  }>;
+}
+
+/** Мастер в графике коворкинга. */
+export interface MasterScheduleEntry {
+  masterEmail: string;
+  hours: number;
+  items: Array<{
+    kind: 'booking' | 'reservation';
+    seatName: string | null;
+    startAt: string;
+    endAt: string;
+  }>;
+}
+
+export interface MastersScheduleResponse {
+  date: string;
+  masters: MasterScheduleEntry[];
+}
+
 export interface NotificationItem {
   id: string;
   message: string;

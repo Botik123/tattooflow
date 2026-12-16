@@ -35,6 +35,7 @@ model User {
   
   master    Master?
   client    Client?
+  seats     Seat[]   @relation("SeatAdmin")
 }
 
 model Master {
@@ -73,7 +74,11 @@ model Seat {
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name        String
-  
+  // Администратор коворкинга, отвечающий за это кресло (ТЗ, п. 2.3 / F-14).
+  // Nullable: кресло может быть общим, пока за ним не закреплён админ.
+  adminId     String?
+  admin       User?     @relation("SeatAdmin", fields: [adminId], references: [id], onDelete: SetNull)
+
   reservations SeatReservation[]
   bookings     Booking[]
 }

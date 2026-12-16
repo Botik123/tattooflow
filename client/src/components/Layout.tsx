@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, clearSession } from '../api/axios';
 import { cx } from '../lib/cx';
-import type { NotificationItem } from '../types';
+import type { CurrentUser, NotificationItem } from '../types';
 import {
   BellIcon,
   CalendarIcon,
@@ -12,23 +12,44 @@ import {
   MenuIcon,
   SeatIcon,
   SettingsIcon,
+  ShieldIcon,
   UsersIcon,
 } from './ui/icons';
 
-const NAV_ITEMS = [
-  { path: '/dashboard', label: 'Расписание', icon: CalendarIcon },
-  { path: '/clients', label: 'Клиенты', icon: UsersIcon },
-  { path: '/workspace', label: 'Коворкинг', icon: SeatIcon },
-  { path: '/profile', label: 'Профиль', icon: SettingsIcon },
+interface NavItem {
+  path: string;
+  label: string;
+  icon: typeof CalendarIcon;
+  roles: Array<CurrentUser['role']>;
+}
+
+/** Разделы меню с учётом роли (ТЗ, F-20). */
+const NAV_ITEMS: NavItem[] = [
+  { path: '/dashboard', label: 'Расписание', icon: CalendarIcon, roles: ['MASTER'] },
+  { path: '/clients', label: 'Клиенты', icon: UsersIcon, roles: ['MASTER'] },
+  { path: '/workspace', label: 'Коворкинг', icon: SeatIcon, roles: ['MASTER'] },
+  { path: '/admin/workspace', label: 'Коворкинг', icon: ShieldIcon, roles: ['ADMIN'] },
+  { path: '/profile', label: 'Профиль', icon: SettingsIcon, roles: ['MASTER', 'ADMIN', 'CLIENT'] },
 ];
 
 export const Layout = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const [user, setUser] = useState<CurrentUser | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Роль нужна, чтобы показать только подходящие разделы
+  useEffect(() => {
+    if (!localStorage.getItem('accessToken')) return;
+
+    api
+      .get<CurrentUser>('/auth/me')
+      .then((res) => setUser(res.data))
+      .catch(() => setUser(null));
+  }, []);
 
   // Напоминания подтягиваем при переходе между разделами
   useEffect(() => {
@@ -39,6 +60,8 @@ export const Layout = () => {
       .then((res) => setNotifications(res.data))
       .catch(() => setNotifications([]));
   }, [location.pathname]);
+
+  const visibleNav = NAV_ITEMS.filter((item) => !user || item.roles.includes(user.role));
 
   const goTo = (path: string) => {
     setSidebarOpen(false);
@@ -92,7 +115,7 @@ export const Layout = () => {
         </div>
 
         <nav className="flex-1 space-y-1">
-          {NAV_ITEMS.map(({ path, label, icon: Icon }) => {
+          {visibleNav.map(({ path, label, icon: Icon }) => {
             const active = location.pathname === path;
 
             return (

@@ -36,7 +36,10 @@ export const AuthPage = () => {
 
       const response = await api.post(endpoint, payload);
       setSession(response.data);
-      navigate('/dashboard');
+
+      // Администратор попадает в свой раздел коворкинга, мастер — в расписание
+      const userRole = response.data?.user?.role;
+      navigate(userRole === 'ADMIN' ? '/admin/workspace' : '/dashboard');
     } catch (err) {
       setError(getErrorMessage(err, 'Не удалось выполнить вход'));
     } finally {

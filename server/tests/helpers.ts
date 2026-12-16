@@ -31,6 +31,34 @@ export const createTestMaster = async (): Promise<TestMaster> => {
   };
 };
 
+export interface TestAdmin {
+  userId: string;
+  token: string;
+}
+
+/** Администратор коворкинга с готовым JWT-токеном. */
+export const createTestAdmin = async (): Promise<TestAdmin> => {
+  const user = await prisma.user.create({
+    data: {
+      email: unique('admin') + '@example.com',
+      password: 'hashed-for-test',
+      role: 'ADMIN',
+    },
+  });
+
+  return {
+    userId: user.id,
+    token: jwt.sign({ userId: user.id, role: 'ADMIN' }, JWT_SECRET),
+  };
+};
+
+/** Удаляет администратора, его коворкинги и уведомления. */
+export const cleanupAdmin = async (admin: TestAdmin) => {
+  await prisma.notification.deleteMany({ where: { userId: admin.userId } });
+  await prisma.workspace.deleteMany({ where: { seats: { some: { adminId: admin.userId } } } });
+  await prisma.user.deleteMany({ where: { id: admin.userId } });
+};
+
 /** Кресло в отдельном тестовом коворкинге. */
 export const createTestSeat = async (name = 'Тестовое кресло') => {
   const workspace = await prisma.workspace.create({

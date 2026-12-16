@@ -76,3 +76,7 @@ export const updateProfileSchema = z.object({
   socials: z.record(z.string(), z.string()).optional(),
   priceList: z.record(z.string(), z.number().nonnegative()).optional(),
 });
+
+export const createSeatSchema = z.object({
+  name: z.string().trim().min(1, 'Укажите название кресла').max(80, 'Название слишком длинное'),
+});

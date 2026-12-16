@@ -17,6 +17,15 @@ export const hasConflict = (candidate: Interval, busy: Interval[]): boolean =>
   busy.some((item) => intervalsOverlap(candidate, item));
 
 /**
+ * Записи и брони в БД хранят границы как startAt/endAt —
+ * приводим их к виду Interval для проверки пересечений.
+ */
+export const asInterval = <T extends { startAt: Date; endAt: Date }>(item: T): Interval => ({
+  start: item.startAt,
+  end: item.endAt,
+});
+
+/**
  * Возвращает начала свободных слотов внутри окна [dayStart, dayEnd).
  * Слот длиной stepMinutes считается свободным, если он не пересекается
  * ни с одной занятой записью / бронью кресла.
