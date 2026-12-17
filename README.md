@@ -12,7 +12,8 @@ Prisma 7 + PostgreSQL · JWT (access + refresh) + bcrypt.
 
 | Блок | Что умеет |
 | --- | --- |
-| Расписание | Записи на день/неделю/месяц, создание, редактирование, отмена |
+| Студия | Отдельный рабочий процесс мастера: профиль студии, часы работы, сеансы без кресла |
+| Расписание | Записи на день/неделю/месяц, фильтр «Студия / Коворкинг», создание, редактирование, отмена |
 | Конфликты | Запрет двух записей у мастера и двух мастеров на одном кресле |
 | Статусы | Запланирована → Подтверждена → Выполнена / Отменена / Неявка |
 | Депозиты | Сумма и статус (ожидает / оплачен / возвращён) |
@@ -30,10 +31,11 @@ Projeckt/
 │   ├── src/api/       # axios-клиент + автообновление токена
 │   ├── src/components # Layout, UI-кит, иконки
 │   ├── src/lib/       # форматирование, статусы, обработка ошибок
-│   └── src/pages/     # Auth, Dashboard, Clients, Workspace, Profile
+│   └── src/pages/     # Auth, Studio, Dashboard, Clients, Workspace, AdminWorkspace, Profile
 ├── server/            # Express API
 │   ├── prisma/        # схема БД
 │   ├── src/controllers
+│   ├── src/lib        # общие правила: конфликты, студия
 │   ├── src/middleware # auth, валидация zod
 │   ├── src/routes
 │   ├── src/utils      # расчёт слотов, JWT
@@ -68,8 +70,10 @@ npm run dev --prefix client   # http://localhost:5173
 ```
 
 Откройте http://localhost:5173, зарегистрируйтесь с ролью **Мастер** — разделы
-появятся автоматически. Коворкинг с тремя креслами создаётся при первом открытии
-раздела «Коворкинг» или «Расписание».
+появятся автоматически. Раздел «Студия» — отдельный рабочий процесс мастера
+(сеансы на своём месте, без кресла), раздел «Коворкинг» — аренда кресел.
+Коворкинг с тремя креслами создаётся при первом открытии раздела «Коворкинг»
+или «Расписание».
 
 > В dev-режиме Vite проксирует `/api` на `localhost:5000`, поэтому
 > `VITE_API_URL` можно не задавать.
@@ -101,7 +105,7 @@ npm run dev --prefix client   # http://localhost:5173
 | `npm run build` | client/server | Production-сборка |
 | `npm start` | server | Запуск собранного API |
 | `npm run lint` | client | oxlint |
-| `npm test` | server | Jest (16 тестов) |
+| `npm test` | server | Jest (42 теста) |
 | `npm run db:push` | server | Применить схему Prisma к БД |
 
 ## API
@@ -115,12 +119,15 @@ npm run dev --prefix client   # http://localhost:5173
 | `POST` | `/api/auth/login` | Вход |
 | `POST` | `/api/auth/refresh` | Обновление пары токенов |
 | `GET` | `/api/auth/me` | Текущий пользователь и профиль |
-| `GET` | `/api/bookings` | Записи мастера |
-| `POST` | `/api/bookings` | Создать запись |
-| `PATCH` | `/api/bookings/:id` | Редактировать |
+| `GET` | `/api/bookings` | Записи мастера (`?place=STUDIO\|COWORKING`) |
+| `POST` | `/api/bookings` | Создать запись (`place`: `STUDIO` без кресла или `COWORKING` с креслом) |
+| `PATCH` | `/api/bookings/:id` | Редактировать (можно сменить процесс `place`) |
 | `PATCH` | `/api/bookings/:id/status` | Сменить статус |
 | `PATCH` | `/api/bookings/:id/deposit` | Статус депозита |
 | `DELETE` | `/api/bookings/:id` | Отменить |
+| `GET` | `/api/studio` | Профиль студии мастера и сводка |
+| `PUT` | `/api/studio` | Настройки студии: название, адрес, часы работы |
+| `GET` | `/api/studio/schedule?date=` | Расписание студии на день и свободные слоты |
 | `GET` | `/api/clients` | Клиенты (`?q=`) |
 | `GET` | `/api/clients/:id` | Карточка клиента |
 | `GET` | `/api/workspaces/seats` | Кресла |
@@ -129,7 +136,9 @@ npm run dev --prefix client   # http://localhost:5173
 | `POST` | `/api/workspaces/seats/:id/reserve` | Бронь кресла |
 | `GET/PUT` | `/api/master` | Профиль мастера |
 | `GET` | `/api/notifications` | Напоминания |
-| `GET` | `/api/admin/load` | Загрузка (ADMIN/MASTER) |
+| `GET` | `/api/admin/seats` | Кресла администратора (ADMIN) |
+| `GET` | `/api/admin/day?date=` | Загрузка коворкинга по дням (ADMIN) |
+| `GET` | `/api/admin/masters?date=` | График мастеров (ADMIN) |
 | `GET` | `/api/health` | Health-check |
 
 ## Деплой

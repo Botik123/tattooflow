@@ -9,6 +9,7 @@ import masterRoutes from './routes/master.routes';
 import adminRoutes from './routes/admin.routes';
 import notificationRoutes from './routes/notification.routes';
 import clientRoutes from './routes/client.routes';
+import studioRoutes from './routes/studio.routes';
 
 export const createApp = () => {
   const app = express();
@@ -60,6 +61,7 @@ export const createApp = () => {
   app.use('/api/admin', adminRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/clients', clientRoutes);
+  app.use('/api/studio', studioRoutes);
 
   // Неизвестный API-маршрут — JSON 404 вместо HTML
   app.use('/api', (_req, res) => {

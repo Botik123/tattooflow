@@ -4,6 +4,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Clients } from './pages/Clients';
 import { Profile } from './pages/Profile';
 import { AdminWorkspace } from './pages/AdminWorkspace';
+import { Studio } from './pages/Studio';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
 import { Workspace } from './pages/Workspace';
@@ -21,6 +22,7 @@ function App() {
         {/* Защищённые разделы внутри Layout */}
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
+            <Route path="/studio" element={<Studio />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/clients" element={<Clients />} />
             <Route path="/workspace" element={<Workspace />} />

@@ -233,7 +233,12 @@ export const Clients = () => {
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-400">
                         <StatusBadge status={session.status} />
                         <span>{formatDateTime(session.startAt)}</span>
-                        {session.seatName && <span>· {session.seatName}</span>}
+                        <span>
+                          ·{' '}
+                          {session.place === 'STUDIO'
+                            ? 'Студия'
+                            : session.seatName || 'Коворкинг'}
+                        </span>
                       </div>
                       {session.depositAmount > 0 && (
                         <p className="mt-1.5 text-xs text-ink-500">

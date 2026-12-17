@@ -106,6 +106,7 @@ export const getClientById = async (req: AuthRequest, res: Response) => {
         startAt: b.startAt,
         endAt: b.endAt,
         status: b.status,
+        place: b.place,
         seatName: b.seat?.name ?? null,
         depositAmount: b.deposit ? Number(b.deposit.amount) : 0,
         depositStatus: b.deposit?.status ?? 'PENDING',

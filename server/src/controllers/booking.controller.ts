@@ -9,6 +9,7 @@ import {
   findSeatConflict,
   seatConflictMessage,
 } from '../lib/schedule';
+import { ensureStudio, isWithinStudioHours, studioHoursMessage } from '../lib/studio';
 import { AuthRequest } from '../middleware/auth';
 
 type BookingFull = Prisma.BookingGetPayload<{
@@ -29,6 +30,8 @@ const toBookingDto = (b: BookingFull) => ({
   startAt: b.startAt,
   endAt: b.endAt,
   status: b.status,
+  // Рабочий процесс: STUDIO (студия мастера) или COWORKING (кресло коворкинга)
+  place: b.place,
   depositAmount: b.deposit ? Number(b.deposit.amount) : 0,
   depositStatus: b.deposit?.status ?? 'PENDING',
   seatId: b.seatId,
@@ -73,6 +76,7 @@ export const createBooking = async (req: AuthRequest, res: Response) => {
       price,
       depositAmount,
       seatId,
+      place: requestedPlace,
     } = req.body;
     const userId = req.user?.userId;
 
@@ -125,13 +129,51 @@ export const createBooking = async (req: AuthRequest, res: Response) => {
     const start = new Date(startAt);
     const end = new Date(endAt);
 
+    // Явный тип рабочего процесса: студия мастера или коворкинг с креслом.
+    // Для старых клиентов, не передающих place, выводим его из наличия кресла.
+    const hasSeat = typeof seatId === 'string' && seatId.trim().length > 0;
+    const place: $Enums.BookingPlace =
+      requestedPlace === 'COWORKING' || requestedPlace === 'STUDIO'
+        ? requestedPlace
+        : hasSeat
+          ? 'COWORKING'
+          : 'STUDIO';
+
+    if (place === 'COWORKING' && !hasSeat) {
+      return res.status(400).json({ error: 'Для записи в коворкинге выберите кресло' });
+    }
+    if (place === 'STUDIO' && hasSeat) {
+      return res.status(400).json({
+        error: 'Запись в студии не привязывается к креслу коворкинга',
+      });
+    }
+
     // F-04: мастер не может вести две записи одновременно
     if (await findMasterConflict({ masterId: master.id, start, end })) {
       return res.status(400).json({ error: 'У вас уже есть запись на это время' });
     }
 
-    // F-04 / F-13: кресло не может быть занято записью или бронью другого мастера
-    if (seatId) {
+    if (place === 'STUDIO') {
+      // Студийный процесс: сеанс на своём месте и только в часы работы студии
+      const studio = await ensureStudio(master.id);
+      if (!isWithinStudioHours(studio, start, end)) {
+        return res.status(400).json({ error: studioHoursMessage(studio) });
+      }
+
+      // Нельзя одновременно работать в студии и занимать кресло в коворкинге
+      const reservation = await prisma.seatReservation.findFirst({
+        where: { masterId: master.id, startAt: { lt: end }, endAt: { gt: start } },
+      });
+      if (reservation) {
+        return res.status(400).json({
+          error: 'На это время у вас забронировано кресло в коворкинге — выберите другое время',
+        });
+      }
+    } else {
+      // Коворкинг: кресло должно существовать и быть свободным
+      const seat = await prisma.seat.findUnique({ where: { id: seatId } });
+      if (!seat) return res.status(404).json({ error: 'Кресло не найдено' });
+
       const seatConflict = await findSeatConflict({
         seatId,
         start,
@@ -150,7 +192,8 @@ export const createBooking = async (req: AuthRequest, res: Response) => {
         masterId: master.id,
         clientId: client.id,
         serviceId: service.id,
-        seatId: seatId || null,
+        seatId: place === 'COWORKING' ? seatId : null,
+        place,
         startAt: start,
         endAt: end,
         duration: durationFinal,
@@ -174,8 +217,15 @@ export const getBookings = async (req: AuthRequest, res: Response) => {
     const master = await resolveMaster(req, res);
     if (!master) return;
 
+    // ?place=STUDIO | COWORKING — фильтр по рабочему процессу
+    const requestedPlace = req.query.place;
+    const placeFilter =
+      requestedPlace === 'STUDIO' || requestedPlace === 'COWORKING'
+        ? { place: requestedPlace as $Enums.BookingPlace }
+        : {};
+
     const bookings = await prisma.booking.findMany({
-      where: { masterId: master.id },
+      where: { masterId: master.id, ...placeFilter },
       include: { client: true, service: true, deposit: true, seat: true },
       orderBy: { startAt: 'asc' },
     });
@@ -243,15 +293,17 @@ export const updateBooking = async (req: AuthRequest, res: Response) => {
     const booking = await findOwnBooking(master.id, String(req.params.bookingId));
     if (!booking) return res.status(404).json({ error: 'Запись не найдена' });
 
-    const { startAt, endAt, serviceName, duration, price, depositAmount, seatId } = req.body as {
-      startAt?: string;
-      endAt?: string;
-      serviceName?: string;
-      duration?: number;
-      price?: number;
-      depositAmount?: number;
-      seatId?: string | null;
-    };
+    const { startAt, endAt, serviceName, duration, price, depositAmount, seatId, place: requestedPlace } =
+      req.body as {
+        startAt?: string;
+        endAt?: string;
+        serviceName?: string;
+        duration?: number;
+        price?: number;
+        depositAmount?: number;
+        seatId?: string | null;
+        place?: $Enums.BookingPlace;
+      };
 
     const nextStart = startAt ? new Date(startAt) : booking.startAt;
     const nextEnd = endAt ? new Date(endAt) : booking.endAt;
@@ -260,7 +312,28 @@ export const updateBooking = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Время окончания должно быть позже времени начала' });
     }
 
-    // F-04: проверяем и занятость мастера, и занятость кресла (записи + брони)
+    // Рабочий процесс записи: студия мастера или коворкинг с креслом.
+    // Если place не передан, наличие кресла переводит запись в коворкинг.
+    const hasSeatInput = seatId !== undefined;
+    const nextPlace: $Enums.BookingPlace =
+      requestedPlace === 'STUDIO' || requestedPlace === 'COWORKING'
+        ? requestedPlace
+        : hasSeatInput && seatId
+          ? 'COWORKING'
+          : booking.place;
+
+    const nextSeatId = hasSeatInput ? seatId || null : booking.seatId;
+
+    if (nextPlace === 'STUDIO' && hasSeatInput && seatId) {
+      return res.status(400).json({
+        error: 'Запись в студии не привязывается к креслу коворкинга',
+      });
+    }
+    if (nextPlace === 'COWORKING' && !nextSeatId) {
+      return res.status(400).json({ error: 'Для записи в коворкинге выберите кресло' });
+    }
+
+    // F-04: проверяем занятость мастера (общую для студии и коворкинга)
     if (
       await findMasterConflict({
         masterId: master.id,
@@ -272,9 +345,40 @@ export const updateBooking = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'У вас уже есть запись на это время' });
     }
 
-    if (seatId) {
+    const timeChanged =
+      nextStart.getTime() !== booking.startAt.getTime() ||
+      nextEnd.getTime() !== booking.endAt.getTime();
+    const placeChanged = nextPlace !== booking.place;
+
+    if (nextPlace === 'STUDIO') {
+      // Часы студии проверяем, когда меняется время или сам процесс
+      if (timeChanged || placeChanged) {
+        const studio = await ensureStudio(master.id);
+        if (!isWithinStudioHours(studio, nextStart, nextEnd)) {
+          return res.status(400).json({ error: studioHoursMessage(studio) });
+        }
+
+        // Нельзя одновременно работать в студии и занимать кресло в коворкинге
+        const reservation = await prisma.seatReservation.findFirst({
+          where: {
+            masterId: master.id,
+            startAt: { lt: nextEnd },
+            endAt: { gt: nextStart },
+          },
+        });
+        if (reservation) {
+          return res.status(400).json({
+            error:
+              'На это время у вас забронировано кресло в коворкинге — выберите другое время',
+          });
+        }
+      }
+    } else {
+      const seat = await prisma.seat.findUnique({ where: { id: nextSeatId! } });
+      if (!seat) return res.status(404).json({ error: 'Кресло не найдено' });
+
       const seatConflict = await findSeatConflict({
-        seatId,
+        seatId: nextSeatId!,
         start: nextStart,
         end: nextEnd,
         excludeBookingId: booking.id,
@@ -305,9 +409,10 @@ export const updateBooking = async (req: AuthRequest, res: Response) => {
         startAt: nextStart,
         endAt: nextEnd,
         serviceId,
+        place: nextPlace,
+        seatId: nextPlace === 'COWORKING' ? nextSeatId : null,
         ...(duration !== undefined ? { duration } : {}),
         ...(price !== undefined ? { price } : {}),
-        ...(seatId !== undefined ? { seatId: seatId || null } : {}),
       },
       include: { client: true, deposit: true, service: true, seat: true },
     });

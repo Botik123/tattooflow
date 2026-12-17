@@ -13,6 +13,7 @@ import {
   SeatIcon,
   SettingsIcon,
   ShieldIcon,
+  StudioIcon,
   UsersIcon,
 } from './ui/icons';
 
@@ -25,6 +26,7 @@ interface NavItem {
 
 /** Разделы меню с учётом роли (ТЗ, F-20). */
 const NAV_ITEMS: NavItem[] = [
+  { path: '/studio', label: 'Студия', icon: StudioIcon, roles: ['MASTER'] },
   { path: '/dashboard', label: 'Расписание', icon: CalendarIcon, roles: ['MASTER'] },
   { path: '/clients', label: 'Клиенты', icon: UsersIcon, roles: ['MASTER'] },
   { path: '/workspace', label: 'Коворкинг', icon: SeatIcon, roles: ['MASTER'] },

@@ -26,6 +26,12 @@ enum DepositStatus {
   REFUNDED
 }
 
+/** Где проходит сеанс: в студии мастера или в коворкинге на кресле. */
+enum BookingPlace {
+  STUDIO
+  COWORKING
+}
+
 model User {
   id        String   @id @default(cuid())
   email     String   @unique
@@ -47,9 +53,27 @@ model Master {
   priceList Json?
   socials   Json?
   
+  studio    Studio?
   bookings  Booking[]
   seatRes   SeatReservation[]
   services  Service[]
+}
+
+/**
+ * Студия мастера — отдельный рабочий процесс (в отличие от коворкинга).
+ * Мастер работает на своём месте: записи в студии не привязаны к креслу
+ * коворкинга и должны попадать в часы работы студии.
+ */
+model Studio {
+  id          String   @id @default(cuid())
+  masterId    String   @unique
+  master      Master   @relation(fields: [masterId], references: [id], onDelete: Cascade)
+  name        String   @default("Моя студия")
+  address     String?
+  description String?
+  openAt      String   @default("09:00") // ЧЧ:ММ
+  closeAt     String   @default("22:00") // ЧЧ:ММ
+  createdAt   DateTime @default(now())
 }
 
 model Client {
@@ -89,6 +113,9 @@ model Booking {
   clientId   String
   serviceId  String
   seatId     String?
+  // Рабочий процесс записи: STUDIO (студия мастера) или COWORKING (кресло).
+  // Для STUDIO seatId всегда null, для COWORKING — обязателен.
+  place      BookingPlace @default(STUDIO)
   startAt    DateTime
   endAt      DateTime
   // Снапшот условий сеанса на момент записи: правка записи не меняет

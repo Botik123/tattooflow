@@ -2,6 +2,8 @@
 
 export type BookingStatus = 'PLANNED' | 'CONFIRMED' | 'DONE' | 'CANCELLED' | 'NO_SHOW';
 export type DepositStatus = 'PENDING' | 'PAID' | 'REFUNDED';
+/** Рабочий процесс записи: студия мастера или кресло коворкинга. */
+export type BookingPlace = 'STUDIO' | 'COWORKING';
 
 export interface Booking {
   id: string;
@@ -15,6 +17,7 @@ export interface Booking {
   startAt: string;
   endAt: string;
   status: BookingStatus;
+  place: BookingPlace;
   depositAmount: number;
   depositStatus: DepositStatus;
   seatId: string | null;
@@ -45,6 +48,7 @@ export interface ClientSession {
   startAt: string;
   endAt: string;
   status: BookingStatus;
+  place: BookingPlace;
   seatName: string | null;
   depositAmount: number;
   depositStatus: DepositStatus;
@@ -152,4 +156,51 @@ export interface MasterProfile {
   portfolio: string[];
   socials: Record<string, string> | null;
   priceList: Record<string, number> | null;
+}
+
+/** Студия мастера — отдельный рабочий процесс (сеансы без кресла). */
+export interface Studio {
+  id: string;
+  masterId: string;
+  name: string;
+  address: string | null;
+  description: string | null;
+  openAt: string;
+  closeAt: string;
+}
+
+export interface StudioStats {
+  bookingsCount: number;
+  upcomingCount: number;
+  completedCount: number;
+  revenue: number;
+  clientsCount: number;
+}
+
+export interface StudioResponse {
+  studio: Studio;
+  stats: StudioStats;
+}
+
+export interface StudioBookingItem {
+  id: string;
+  clientName: string;
+  clientPhone: string | null;
+  serviceName: string;
+  startAt: string;
+  endAt: string;
+  duration: number;
+  price: number;
+  status: BookingStatus;
+  depositAmount: number;
+  depositStatus: DepositStatus;
+}
+
+export interface StudioSchedule {
+  date: string;
+  openAt: string;
+  closeAt: string;
+  bookings: StudioBookingItem[];
+  busy: Array<{ start: string; end: string }>;
+  freeSlots: string[];
 }

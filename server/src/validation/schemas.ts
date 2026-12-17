@@ -39,6 +39,8 @@ const bookingObjectSchema = z.object({
   endAt: isoDateTime,
   price: z.number().nonnegative().default(0),
   depositAmount: z.number().nonnegative().default(0),
+  // Где проходит сеанс: студия мастера или коворкинг на кресле
+  place: z.enum(['STUDIO', 'COWORKING']).optional(),
   seatId: z.string().trim().min(1).optional(),
 });
 
@@ -80,3 +82,19 @@ export const updateProfileSchema = z.object({
 export const createSeatSchema = z.object({
   name: z.string().trim().min(1, 'Укажите название кресла').max(80, 'Название слишком длинное'),
 });
+
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Формат времени ЧЧ:ММ');
+
+/** Настройки студии мастера: профиль и часы работы. */
+export const updateStudioSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Укажите название студии').max(100).optional(),
+    address: z.string().trim().max(200).nullable().optional(),
+    description: z.string().trim().max(1000).nullable().optional(),
+    openAt: timeOfDay.optional(),
+    closeAt: timeOfDay.optional(),
+  })
+  .refine(
+    (data) => !data.openAt || !data.closeAt || data.openAt < data.closeAt,
+    { message: 'Время закрытия должно быть позже времени открытия', path: ['closeAt'] },
+  );

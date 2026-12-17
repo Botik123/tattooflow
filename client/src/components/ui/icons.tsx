@@ -90,6 +90,14 @@ export const ShieldIcon = (props: IconProps) => (
   </svg>
 );
 
+export const StudioIcon = (props: IconProps) => (
+  <svg {...base} {...props}>
+    <path d="M4 20V9l8-5 8 5v11" />
+    <path d="M9 20v-6h6v6" />
+    <path d="M4 20h16" />
+  </svg>
+);
+
 export const MenuIcon = (props: IconProps) => (
   <svg {...base} {...props}>
     <path d="M4 7h16M4 12h16M4 17h16" />
